@@ -1,0 +1,169 @@
+---
+title: "Factores asociados a la diabetes mediante regresión logística binaria"
+subtitle: "PC4 | Sistematización de Métodos Estadísticos | Universidad Privada San Juan Bautista"
+author:
+  - "Fernando Rodrigo Chipa Quispe"
+  - "Karolina Valeria Garcia Aranda"
+lang: es
+format:
+  html:
+    toc: true
+    number-sections: true
+    theme: cosmo
+    embed-resources: true
+    code-fold: false
+execute:
+  echo: true
+  warning: true
+---
+
+# Introducción y objetivo
+
+La diabetes mellitus es una alteración metabólica caracterizada por hiperglucemia. Este informe evalúa la asociación entre características clínicas y el resultado de diabetes a cinco años registrado en la base asignada al grupo (`diabetes.csv`). Se estiman odds ratios (OR) crudos y ajustados mediante regresión logística binaria, con intervalos de confianza del 95 % y nivel de significación de 0,05. El análisis es exploratorio y no establece causalidad.
+
+# Métodos
+
+## Importación y control de calidad
+
+```{r}
+datos <- read.csv("diabetes.csv", na.strings = c("NA", ""))
+stopifnot(all(datos$diabetes_5a %in% c("negativo", "positivo")))
+dim(datos)
+str(datos)
+sum(duplicated(datos))
+knitr::kable(data.frame(variable = names(datos),
+  faltantes = colSums(is.na(datos)),
+  porcentaje = round(100 * colMeans(is.na(datos)), 2)), row.names = FALSE)
+datos$evento <- as.integer(datos$diabetes_5a == "positivo")
+```
+
+La base contiene 768 registros y nueve variables originales, sin filas exactamente duplicadas. Se conservan los valores faltantes codificados como NA. No se imputan datos. Cada modelo crudo utiliza los registros completos para su predictor; el ajustado utiliza casos completos de todas las variables seleccionadas.
+
+## Variables
+
+| Variable | Tipo | Descripción |
+|---|---|---|
+| diabetes_5a | Categórica binaria | Resultado negativo (0) o positivo (1) |
+| num_embarazos | Conteo | Número de embarazos |
+| glucosa_2h | Numérica | Glucosa a las dos horas |
+| presion_sanguinea | Numérica | Presión sanguínea |
+| pliegue_triceps | Numérica | Pliegue tricipital |
+| insulina_2h | Numérica | Insulina a las dos horas |
+| imc | Numérica | Índice de masa corporal |
+| historial_diabetes | Numérica | Indicador de antecedentes de diabetes |
+| edad | Numérica | Edad |
+
+Se seleccionan edad, glucosa, IMC, embarazos, historial y presión por su interés clínico y disponibilidad. Se excluyen insulina (374 faltantes) y pliegue tricipital (227 faltantes) del modelo principal para reducir la pérdida de registros. No se dispone de diccionario que confirme todas las unidades o la construcción del indicador de historial; se interpretan incrementos en la escala registrada.
+
+## Elección del modelo
+
+El desenlace tiene dos categorías sin niveles ordinales adicionales; por ello se utiliza la familia binomial con enlace logit. No corresponde modelar este desenlace mediante Poisson convencional. El modelo expresa el logaritmo de las odds como una función lineal de los predictores. El OR se obtiene exponenciando el coeficiente estimado. Un OR mayor que 1 indica mayores odds, no necesariamente mayor riesgo en igual proporción.
+
+# Resultados
+
+## Descripción del desenlace
+
+```{r}
+#| label: d
+frecuencia <- table(datos$diabetes_5a)
+knitr::kable(data.frame(resultado = names(frecuencia), n = as.integer(frecuencia),
+  porcentaje = round(100 * as.numeric(prop.table(frecuencia)), 2)))
+barplot(frecuencia, col = c("#457B9D", "#E09F3E"),
+        ylab = "Registros", main = "Resultado de diabetes")
+```
+
+Se observan 500 resultados negativos (65,10 %) y 268 positivos (34,90 %).
+
+## Regresión logística cruda
+
+```{r}
+variables <- c("edad", "glucosa_2h", "imc", "num_embarazos",
+               "historial_diabetes", "presion_sanguinea")
+extraer <- function(m) {
+  b <- coef(summary(m))[-1, , drop = FALSE]
+  data.frame(variable = rownames(b), n = nobs(m), OR = exp(b[,1]),
+    inferior = exp(b[,1] - qnorm(.975)*b[,2]),
+    superior = exp(b[,1] + qnorm(.975)*b[,2]), p = b[,4], row.names = NULL)
+}
+modelos <- lapply(variables, function(v) glm(reformulate(v, "evento"),
+  data = datos, family = binomial(link = "logit")))
+crudos <- do.call(rbind, lapply(modelos, extraer))
+mostrar <- function(t) {
+  t$p <- format.pval(t$p, digits = 3, eps = .001)
+  knitr::kable(t, digits = 3, col.names = c("Variable", "n", "OR", "IC95% inferior", "IC95% superior", "p"))
+}
+mostrar(crudos)
+```
+
+Los seis predictores presentan asociaciones crudas positivas (p < 0,001). Por cada unidad adicional, las odds aumentan aproximadamente 4,3 % para edad, 4,1 % para glucosa, 10,8 % para IMC, 14,7 % para embarazos y 3,0 % para presión. El indicador de historial presenta un OR de 2,953 por unidad. Estas asociaciones no controlan otros factores.
+
+## Regresión logística múltiple
+
+```{r}
+analisis <- datos[complete.cases(datos[, c("evento", variables)]), ]
+modelo <- glm(reformulate(variables, "evento"), data = analisis,
+              family = binomial(link = "logit"))
+ajustados <- extraer(modelo)
+mostrar(ajustados)
+summary(modelo)
+```
+
+El modelo ajustado incluye 724 registros (44 excluidos por datos faltantes). Manteniendo constantes las demás variables:
+
+- Glucosa: OR 1,036 (IC95 % 1,029–1,043; p < 0,001). Las odds aumentan 3,6 % por unidad.
+- IMC: OR 1,095 (IC95 % 1,062–1,130; p < 0,001). Las odds aumentan 9,5 % por unidad.
+- Embarazos: OR 1,125 (IC95 % 1,054–1,201; p < 0,001). Las odds aumentan 12,5 % por embarazo adicional.
+- Historial: OR 2,613 (IC95 % 1,433–4,764; p = 0,002). Las odds son 2,61 veces mayores por unidad del indicador.
+- Edad: OR 1,017 (IC95 % 0,998–1,037; p = 0,085). No hay evidencia suficiente de asociación ajustada al nivel de 5 %.
+- Presión: OR 0,991 (IC95 % 0,975–1,008; p = 0,301). No hay evidencia suficiente de asociación ajustada.
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4.5
+op <- par(mar = c(5, 10, 2, 1))
+y <- rev(seq_len(nrow(ajustados)))
+plot(ajustados$OR, y, log = "x", xlim = range(c(1, ajustados$inferior, ajustados$superior)),
+     ylim = c(.5, length(y)+.5), yaxt = "n", pch = 19, col = "#245A81",
+     xlab = "OR ajustado (escala logarítmica)", ylab = "")
+axis(2, at = y, labels = ajustados$variable, las = 1)
+abline(v = 1, lty = 2, col = "gray50")
+segments(ajustados$inferior, y, ajustados$superior, y, col = "#245A81", lwd = 2)
+par(op)
+```
+
+## Evaluación del modelo
+
+```{r}
+modelo$converged
+# Comparación global con el modelo de solo intercepto, en la misma muestra
+nulo <- glm(evento ~ 1, data = analisis, family = binomial())
+anova(nulo, modelo, test = "Chisq")
+# Exploración de colinealidad mediante VIF de los predictores
+vif <- sapply(variables, function(v) {
+  r2 <- summary(lm(reformulate(setdiff(variables, v), v), data = analisis))$r.squared
+  1/(1-r2)
+})
+vif
+# Contraste exploratorio de linealidad del logit frente a splines naturales
+flexible <- glm(evento ~ splines::ns(edad, 3) + splines::ns(glucosa_2h, 3) +
+  splines::ns(imc, 3) + splines::ns(num_embarazos, 3) +
+  splines::ns(historial_diabetes, 3) + splines::ns(presion_sanguinea, 3),
+  data = analisis, family = binomial())
+anova(modelo, flexible, test = "Chisq")
+```
+
+El contraste con el modelo nulo evalúa la asociación global. Los VIF permiten explorar colinealidad; el contraste con splines explora desviaciones de la linealidad del logit. Si este último resulta significativo, el modelo lineal debe considerarse una aproximación y los OR constantes interpretarse con cautela. La independencia de registros y la ausencia de sesgo de selección no pueden comprobarse únicamente con el CSV.
+
+# Discusión y conclusiones
+
+La glucosa, el IMC, el número de embarazos y el indicador de historial se asocian con el resultado positivo de diabetes en el modelo ajustado. Edad y presión muestran asociación cruda, pero no evidencia concluyente después del ajuste. La hiperglucemia y la adiposidad son clínicamente compatibles con alteraciones de la regulación de glucosa, aunque este análisis no demuestra mecanismos ni causalidad. La glucosa puede formar parte de criterios diagnósticos; sin conocer cómo se definió el desenlace no puede descartarse solapamiento entre predictor y resultado.
+
+Las limitaciones incluyen datos faltantes, posible sesgo por casos completos, ausencia de información sobre muestreo y codificación detallada, posibles confusores no medidos y falta de validación externa. No se propone el modelo como instrumento diagnóstico individual.
+
+# Reproducibilidad
+
+El archivo original debe mantenerse sin cambios junto a este documento. Los bloques de R generan las tablas y figuras al renderizar con Quarto. Los intervalos se calculan por el método de Wald. El material de referencia metodológica es la presentación de semana 15 de Sistematización de Métodos Estadísticos, «Reproducibilidad científica y colaboración en GitHub», de Kevin J. Paez (material de clase). La fuente de datos es el CSV asignado al grupo; su procedencia primaria no está documentada en el archivo.
+
+```{r}
+sessionInfo()
+```
